@@ -1,27 +1,27 @@
-# Alert Investigation: 5XXPercentagePerAPI
+# Alert Investigation: HighCPU
 
-**Investigation ID**: inv-2026-12-01-2e1a42ae
+**Investigation ID**: inv-2026-12-01-c2215831
 **Workload**: CRM-conversations
 **Container**: CRM-conversations
-**Cluster**: N/A
+**Cluster**: conversations-search
 **Channel**: slack
-**Detected**: 2026-12-01T13:33:15.707Z
+**Detected**: 2026-12-01T15:14:16.379Z
 **Status**: delivering
 
 ## Root Cause
 
-**Summary**: Root cause remains unconfirmed. Model timeouts are a historical lead; Redis limiter failures remain an alternative. Current evidence establishes only a container-level ERROR spike, not what caused POST /conversations/grammar/check failures. Authenticated incident logs, absolute route counts and deployed revision are required to distinguish these hypotheses.
+**Summary**: Undetermined. No two independent sources establish a causal chain for the reported CPU elevation on conversations-search node beMXN02qTGehmTJ8OfgWBA at 20:44:16 IST on December 1. Authenticated node metrics and mapped production logs are required to distinguish indexing pressure, expensive searches or other causes; recovery is also unverified.
 **Confidence**: low
 **Category**: unknown
 
 ## Triage
 
-**Primary Anomaly**: error_spike
-**Details**: conversations-api ERROR logs peaked at 80/min versus a preceding median of 19/min and maximum of 53/min. These are container-wide counts; attribution to POST /conversations/grammar/check is unverified. The alert reports 1.1811% 5xx against a 1% threshold, but absolute route error/request counts are unavailable. Historical grammar stream failures and 3-second timeouts are relevant leads, not confirmed current causes. Grafana authentication, log permissions and Kubernetes connectivity blocked corroboration.
+**Primary Anomaly**: cpu_high
+**Details**: Alert reports 87.49% CPU on conversations-search OpenSearch node beMXN02qTGehmTJ8OfgWBA at 20:44:16 IST on Dec 1. CPU duration, baseline and fleet distribution remain unverified because Grafana authentication failed. GCP queries targeted the routing label CRM-conversations rather than an identified workload; their empty results cannot establish health. Historical indexing-pressure and query-cost RCAs are hypotheses only; no current mechanism is confirmed.
 **Anomalous**: Yes
-**Deep Dive Direction**: YES — triage direction remains correct, but root cause is unconfirmed. The container-wide ERROR spike cannot distinguish model failures from Redis limiter failures.
+**Deep Dive Direction**: YES — The triage direction remains correct; no current evidence points elsewhere. Root cause is unconfirmed.
 
-Need authenticated production HyperDX logs for 18:56:15–19:06:15 IST on December 1: WARN `[GRAMMAR-CHECK] engine failed` and ERROR `[CONVERSATIONS-AI] grammar-check rate limit unavailable`, including durations and error fields. Also need absolute route request/5xx counts over the alert evaluation window, available traces, and deployed image/SHA to assess PR #39091 coverage.
+Restore authenticated Grafana and production ClickStack access to collect node-versus-fleet CPU, duration, seven-day baseline, indexing/search rates, write queues/rejections, JVM pressure, verified production endpoint mappings, producer logs, and deployment/configuration/backfill changes around 20:44:16 IST on Dec 1.
 
 ## Cross-Validation
 
@@ -29,108 +29,99 @@ Need authenticated production HyperDX logs for 18:56:15–19:06:15 IST on Decemb
 
 | Source | Finding | Agrees |
 |--------|---------|--------|
-| Cloud Monitoring | Container-wide ERROR logs peaked at 80/min versus a baseline median of 19/min. No route-specific attribution or causal mechanism was established. | ✗ |
-| Slack | Previous grammar failures were attributed to a 3-second model timeout. The current alert thread contains no diagnosis; historical context cannot confirm today's cause. | ✗ |
-| Grafana | Authentication failed. The reported 1.1811% 5xx rate, absolute request/error counts and resource health remain independently unverified. | ✗ |
-| Kubernetes | Connectivity prevented verification of pod health and deployed revisions. Empty event/deployment arrays represent unavailable evidence. | ✗ |
-| Deep dive | Production logs were inaccessible. PR #39091 was open and unmerged, which does not establish production contents or distinguish model failures from Redis limiter failures. | ✗ |
+| Grafana | HTTP 401 prevented independent verification of reported 87.49% CPU, duration, baseline and node-versus-fleet distribution. | ✗ |
+| GCP logs and Cloud Monitoring | Queries used the unverified container name CRM-conversations. Logging access was denied; empty metric results cannot establish workload health or explain OpenSearch CPU. | ✗ |
+| Slack | Confirms alert context and acknowledgement, but no human diagnosis or recovery confirmation. Reported indexing-worker deployment occurred approximately nine hours earlier; production backfill execution is unproven. | ✗ |
+| Deep dive | Grafana and HyperDX authentication failed. Automated claims concerning crm-contacts-production do not corroborate the affected conversations-search node. | ✗ |
 
 ### Discrepancies
-- No two independent sources establish the causal chain for this incident; repeated summaries of the same histogram are not independent corroboration.
-- Container-wide ERROR counts cannot explain the route-specific 5xx percentage without route request/error counts and matching timestamps.
-- False values for identity skew and cross-container impact mean unassessed, not ruled out.
-- Falsification remains incomplete: inspect current model-failure and Redis-limiter logs, verify the deployed dependency paths, and correlate each failure type with route 5xx timing.
-- The actual alert evaluation window is unknown; the supplied log query and constructed URL use different windows, and neither returned verified incident entries.
+- Repeated CPU values across outputs derive from the same alert payload, not independent measurements.
+- The affected resource is a managed OpenSearch node; Kubernetes restart, probe and HPA findings are inapplicable without an identified producer workload.
+- Triage marks the event anomalous, but baseline deviation and sustained CPU elevation remain unverified.
+- Empty arrays and false/none fields represent missing checks, not verified absence of errors, changes or infrastructure impact.
+- Falsification remains incomplete: production dependency mappings and temporal correlation between indexing/search activity and CPU were not verified. Deployment timing, staging backfill discussion and nearby alerts do not establish causality.
 
 ## Deep Dive Findings
 
 {
-  "status": "blocked_partial_findings",
-  "root_cause": null,
+  "status": "blocked",
+  "rootCause": null,
   "confidence": "low",
-  "summary": "Production logs remain inaccessible. Model failures and Redis limiter failures cannot be distinguished from the supplied container-wide ERROR spike.",
-  "window": {
-    "ist": "2026-12-01 18:56:15–19:06:15",
-    "utc": "2026-12-01T13:26:15Z/2026-12-01T13:36:15Z"
+  "resource": {
+    "domain": "conversations-search",
+    "nodeId": "beMXN02qTGehmTJ8OfgWBA",
+    "alertTime": "2026-12-01T20:44:16+05:30",
+    "reportedCpuPercent": 87.49,
+    "independentlyVerified": false
   },
-  "new_findings": [
-    {
-      "finding": "PR #39091 is currently OPEN and unmerged.",
-      "head_sha": "f1cc8f7c35e813f5a364a30f83b7885b92df198d",
-      "url": "https://github.com/GoHighLevel/marketplace-backend/pull/39091",
-      "limitation": "PR status does not establish deployed contents or production coverage."
-    }
+  "freshFindings": [
+    "Grafana /api/org and HyperDX /api/sources both returned HTTP 401 using saved sessions.",
+    "Slack authentication passed. The original alert thread still contains no human diagnosis or recovery confirmation.",
+    "The database-channel thread contains automated claims without underlying metrics and includes reports about a different domain, crm-contacts-production. These cannot establish this node's cause or recovery.",
+    "The local GCP skill documents production logging's November 24 migration to ClickStack. Repeating the earlier GCP queries would not resolve the evidence gap."
   ],
-  "access_checks": [
-    {
-      "path": "Production HyperDX /api/me connectivity check",
-      "result": "Connection timed out after approximately 8 seconds; no HTTP response."
-    },
-    {
-      "path": "Existing saved authentication to hyperdx.clickhouse.cloud/api/sources",
-      "result": "HTTP 401; no sources retrieved."
-    },
-    {
-      "path": "Available native tools",
-      "result": "No ClickStack, HyperDX or browser connector available."
-    }
+  "accessLimitations": [
+    "No native Grafana, ClickStack or authenticated browser connector is exposed.",
+    "Session Keeper requires persistent-profile and credential writes outside permitted directories; authentication could not be restored.",
+    "The available HyperDX skill documents staging access; production source access remains unverified.",
+    "Subagent launch failed because its thread context could not be loaded."
   ],
-  "unverified": {
-    "model_failure_durations_and_errors": null,
-    "redis_limiter_errors": null,
-    "absolute_route_requests": null,
-    "absolute_route_5xx": null,
-    "alert_evaluation_window": null,
-    "incident_traces": null,
-    "deployed_image": null,
-    "deployed_sha": null
-  },
-  "log_queries_used": [],
-  "log_query_status": "No incident log queries executed because source access failed.",
-  "log_explorer_urls": [],
-  "production_dashboard_url": "https://hyperdx.platform.prd.msgsndr.net/dashboards/6abc04ea06e1c8259f0f477e",
-  "next_action": "Restore production HyperDX connectivity and authentication, then query conversations-api for WARN '[GRAMMAR-CHECK] engine failed' and ERROR '[CONVERSATIONS-AI] grammar-check rate limit unavailable' in the stated window. Retrieve latencyMs, timedOut, error fields, traces and deployment revision; obtain absolute route request/5xx counts over the actual alert evaluation window.",
-  "changes_made": false
+  "missingEvidence": [
+    "Node-versus-fleet CPU, spike duration and seven-day baseline",
+    "Indexing/search rates, write queues, rejection increments and JVM pressure",
+    "Verified production endpoint mappings and incident producer logs",
+    "Deployment, configuration or production backfill changes near the alert"
+  ],
+  "sources": [
+    "https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796138056379949",
+    "https://gohighlevel.slack.com/archives/C09JSAXKKG8/p1796138056222189"
+  ],
+  "logQueriesUsed": [],
+  "logExplorerUrls": [],
+  "nextAction": "Resume in an executor with authenticated Grafana and production ClickStack access. Collect incident metrics and mapped producer logs before attributing CPU to indexing, searches or a backfill.",
+  "changesMade": false
 }
 
 ## Evidence
 
-### Logs
-- [Log Explorer query](https://console.cloud.google.com/logs/query;query=resource.type%3D%22k8s_container%22%0Aresource.labels.container_name%3D%22conversations-api%22%0Aseverity%3E%3DERROR%0A%28jsonPayload.message%3A%22%2Fconversations%2Fgrammar%2Fcheck%22%20OR%20httpRequest.requestUrl%3A%22%2Fconversations%2Fgrammar%2Fcheck%22%29;timeRange=2026-12-01T13%3A26%3A15Z%2F2026-12-01T13%3A36%3A15Z?project=highlevel-backend)
+### Dashboards (incident window)
+- [Aws Elasticsearch — panel 66](https://prod.grafana.leadconnectorhq.com/d/eCN_s8yWk/aws-elasticsearch?orgId=1&viewPanel=66&var-domainName=conversations-search&var-nodeId=beMXN02qTGehmTJ8OfgWBA)
 
 ### Related incidents
-- [Previous grammar failures attributed to model timeout — 30 Nov](https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796042166941049)
-- [Grammar timeout and fallback fix awaiting QA — 1 Dec](https://gohighlevel.slack.com/archives/C0CL7RPDKUH/p1796110064174619)
-- [Conversations deployment with successful production sanity — 1 Dec](https://gohighlevel.slack.com/archives/C0CL7RPDKUH/p1796059302081509)
+- [Indexing-worker lock-duration deployment completed — 1 Dec](https://gohighlevel.slack.com/archives/C0CL7RPDKUH/p1796035026984429)
+- [Participant-search backfill and staging sync defect — 30 Nov](https://gohighlevel.slack.com/archives/C0CL7RPDKUH/p1796008606663969)
+- [Bulk-email backlog above 1 million near CPU firing — 1 Dec](https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796138305770579)
+- [Grammar API errors; team reports fix under QA — 1 Dec](https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796131995707399)
+- [Related thread](https://gohighlevel.slack.com/archives/C09JSAXKKG8/p1796138056222189)
 
 ## Investigation Timeline
 
 **Deep dive passes**: 3
 **Worker calls**: 13
 
-**Total worker time**: 702.9s
+**Total worker time**: 599.9s
 
 | Step | Type | Duration | Status |
 |------|------|----------|--------|
-| session_validation | decision | 121.6s | ✗ grafana: expired |
-| grafana-worker | worker | 32.1s | ✓ |
-| kubectl-worker | worker | 94.4s | ✓ |
-| log-explorer-worker | worker | 60.9s | ✓ |
-| slack-worker | worker | 84.5s | ✓ |
-| triage | worker | 15.1s | ✓ |
-| triage_llm_ranking | decision | 29.8s | ✓ |
-| deep_dive_pass_1 | worker | 82.5s | ✓ |
-| follow_up_check | decision | 11.2s | ✓ |
-| deep_dive_pass_2 | worker | 88.1s | ✓ |
-| follow_up_check | decision | 12.7s | ✓ |
-| deep_dive_pass_3 | worker | 50.7s | ✓ |
-| cross_validation | worker | 19.3s | ✓ |
+| session_validation | decision | 121.5s | ✗ grafana: expired |
+| grafana-worker | worker | 27.5s | ✓ |
+| kubectl-worker | worker | 14.1s | ✓ |
+| log-explorer-worker | worker | 54.3s | ✓ |
+| slack-worker | worker | 87.3s | ✓ |
+| triage | worker | 14.7s | ✓ |
+| triage_llm_ranking | decision | 21.7s | ✓ |
+| deep_dive_pass_1 | worker | 75.8s | ✓ |
+| follow_up_check | decision | 10.9s | ✓ |
+| deep_dive_pass_2 | worker | 87.7s | ✓ |
+| follow_up_check | decision | 10.7s | ✓ |
+| deep_dive_pass_3 | worker | 56.8s | ✓ |
+| cross_validation | worker | 16.8s | ✓ |
 
 ## Alert Context
 
 ```
-||*<https://prod.grafana.leadconnectorhq.com/a/grafana-oncall-app/alert-groups/IZXAU7YG678F7|#141420 5XXPercentagePerAPI>* via CRM-conversations (*<https://vmalert.platform.prd.msgsndr.net/vmalert/alert?group_id=10727950922855835787&alert_id=17425008581343681945|source>*) app: conversations-api route: /conversations/grammar/check method: POST summary: 5XX Error Rate Above Threshold - Per API logs_link: <https://hyperdx.platform.prd.msgsndr.net/dashboards/6abc04ea06e1c8259f0f477e?view=developer&source=6aa77741acd7321c4deda7ba&where=container_name%253A%2522conversations-api%2522%2520AND%2520http_status%253A%255B500%2520TO%2520%252A%255D&select=timestamp%252C%2520deployment_name%252C%2520log_level%252Clog&whereLanguage=lucene&filters=%255B%255D&orderBy=timestamp%2520DESC&from=&to=&isLive=true&liveInterval=1800000&refreshFrequency=10000&mode=results&denoise=false&granularity=auto|here> threshold: 1% current_value: 1.1811023622047243 dashboard_link: <https://prod.grafana.leadconnectorhq.com/d/d2db17da-530c-43f3-9273-c0fd664c591f/api-requests-overview?orgId=1&from=now-15m&to=now&viewPanel=14&var-container=conversations-api|here> *<https://prod.grafana.leadconnectorhq.com/a/grafana-oncall-app/alert-groups/IZXAU7YG678F7|#141420 5XXPercentagePerAPI>* via CRM-conversations (*<https://vmalert.platform.prd.msgsndr.net/vmalert/alert?group_id=10727950922855835787&amp;alert_id=17425008581343681945|source>*) app: conversations-api route: /conversations/grammar/check method: POST summary: 5XX Error Rate Above Threshold - Per API logs_link: <https://hyperdx.platform.prd.msgsndr.net/dashboards/6abc04ea06e1c8259f0f477e?view=developer&amp;source=6aa77741acd7321c4deda7ba&amp;where=container_name%253A%2522conversations-api%2522%2520AND%2520http_status%253A%255B500%2520TO%2520%252A%255D&amp;select=timestamp%252C%2520deployment_name%252C%2520log_level%252Clog&amp;whereLanguage=lucene&amp;filters=%255B%255D&amp;orderBy=timestamp%2520DESC&amp;from=&amp;to=&amp;isLive=true&amp;liveInterval=1800000&amp;refreshFrequency=10000&amp;mode=results&amp;denoise=false&amp;granularity=auto|here> threshold: 1% current_value: 1.1811023622047243 dashboard_link: <https://prod.grafana.leadconnectorhq.com/d/d2db17da-530c-43f3-9273-c0fd664c591f/api-requests-overview?orgId=1&amp;from=now-15m&amp;to=now&amp;viewPanel=14&amp;var-container=conversations-api|here>
+||*<https://prod.grafana.leadconnectorhq.com/a/grafana-oncall-app/alert-groups/IBCYARFWUP2IJ|#141433 AWS ES Data Node CPU Utilization>* via CRM-conversations runbook: <https://platform.docs/alerts/runbooks/opensearch/alert-response-operational/#cpu|here> AlertValues: Hey, looks like one of the nodes in an AWS ES cluster is having high CPU usage. Please check the details below, Cluster: conversations-search Node: beMXN02qTGehmTJ8OfgWBA CPU Utilization: 87.49314729992058% Dashboard Link: https://prod.grafana.leadconnectorhq.com/d/eCN_s8yWk/aws-elasticsearch?orgId=1&viewPanel=66&var-domainName=conversations-search&var-nodeId=beMXN02qTGehmTJ8OfgWBA *<https://prod.grafana.leadconnectorhq.com/a/grafana-oncall-app/alert-groups/IBCYARFWUP2IJ|#141433 AWS ES Data Node CPU Utilization>* via CRM-conversations runbook: <https://platform.docs/alerts/runbooks/opensearch/alert-response-operational/#cpu|here> AlertValues: Hey, looks like one of the nodes in an AWS ES cluster is having high CPU usage. Please check the details below, Cluster: conversations-search Node: beMXN02qTGehmTJ8OfgWBA CPU Utilization: 87.49314729992058% Dashboard Link: <https://prod.grafana.leadconnectorhq.com/d/eCN_s8yWk/aws-elasticsearch?orgId=1&amp;viewPanel=66&amp;var-domainName=conversations-search&amp;var-nodeId=beMXN02qTGehmTJ8OfgWBA>
 ```
 
 ---
-*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-01T13:47:22.189Z*
+*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-01T15:39:10.058Z*
