@@ -1,27 +1,31 @@
 # Alert Investigation: CloudTasksQueueDepth
 
-**Investigation ID**: inv-2026-12-06-a851846d
-**Workload**: conversations-messages-schedule-events
-**Container**: conversations-messages-schedule-events
+**Investigation ID**: inv-2026-12-06-04db433b
+**Workload**: crm-conversations-storage-lifecycle
+**Container**: crm-conversations-storage-lifecycle
 **Cluster**: N/A
 **Channel**: slack
-**Detected**: 2026-12-06T21:21:52.199Z
+**Detected**: 2026-12-06T22:18:36.669Z
 **Status**: delivering
 
 ## Root Cause
 
-**Summary**: Root cause remains undetermined. Evidence supports a depth-threshold breach within an already elevated weekly range, with successful dispatches continuing. Scheduled inventory is plausible but unproven; incident-time schedule horizons, overdue/retry counts and downstream outcomes are needed to distinguish expected inventory from impaired processing.
+**Summary**: Root cause remains undetermined. Scheduled deferred creation plausibly replenishes future-task inventory, and reporting limitations plausibly explain depth discontinuities. No two independent sources establish the complete chain from trigger to overdue backlog or consumer impairment. Do not infer successful draining, recovery, or a capacity shortage from queue depth alone.
 **Confidence**: low
 **Category**: undetermined
 
 ## Triage
 
 **Primary Anomaly**: none
-**Details**: Reported queue depth was 442,409, 10.6% above threshold, at 02:49 IST on 5 December. No CPU, memory, traffic or error anomaly is established. Baseline and delivery health remain unknown because metrics connectivity and log permissions blocked verification. isAnomalous=false means unproven, not confirmed healthy.
-**Anomalous**: No
-**Deep Dive Direction**: YES — The triage direction remains correct: investigate scheduled inventory and producer activity. The threshold breach is verified, but sustained dispatch failure and root cause remain unproven.
+**Details**: Reported queue depth is 911,304 tasks, 9.11 times the threshold. No CPU, memory, traffic, or error anomaly is verified. Historical abnormality remains unknown; isAnomalous reflects threshold exceedance only. The similarly named worker has zero replicas, but its relationship to this Cloud Tasks queue is unverified.
+**Anomalous**: Yes
+**Deep Dive Direction**: YES — The triage direction remains correct: investigate overdue backlog and inventory replenishment. The zero-replica worker is a producer; conversations-api is the consumer.
 
-Need incident-time overdue/retry counts; inventory by schedule horizon, extension tasks and year-9999 schedules; ClickStack producer records; deployed routing and final delivery outcomes; and alert evaluation history to reconcile 442,409 with Monitoring’s 432,263.
+More data is needed:
+- Complete outstanding-task inventory: overdue count and oldest overdue age.
+- Evidence explaining the 6.89-million task depth drop in one minute.
+- Queue-scoped pending records and producer logs for December 5, 09:00–10:30 IST, linking original deletion/backfill events to task additions.
+- Deployed producer revisions and scheduler timing to verify the deferred-creation path.
 
 ## Cross-Validation
 
@@ -29,142 +33,170 @@ Need incident-time overdue/retry counts; inventory by schedule horizon, extensio
 
 | Source | Finding | Agrees |
 |--------|---------|--------|
-| Cloud Monitoring | Seven returned daily minima exceeded 400,000 tasks; 442,409 falls within the observed 407,298–506,094 range. Successful attempts continued every returned minute around firing, arguing against a sustained queue-wide dispatch stoppage. | ✓ |
-| Alert payload and local rule | The reported 442,409 exceeds the configured 400,000 threshold. This supports a threshold breach, not abnormal accumulation or delivery failure; the deployed rule remains unverified. | ✓ |
-| Slack | Confirms replay of the December 5 alert on December 7, with no human-confirmed cause or recovery. Deployment and credential-rotation discussions do not establish queue impact. | ✓ |
-| Application logs and Kubernetes | Cannot corroborate a causal mechanism: log access was denied, serving-workload mapping remains unknown, and the queue name is not a verified container identity. | ✗ |
+| Cloud Tasks metrics and official documentation | Repeated depth drops toward one million are consistent with a documented reporting limitation. The 6,892,137-task drop cannot be explained by 180 successful dispatch attempts; deletion, purge, and reporting artifacts remain unresolved. | ✓ |
+| Live Cloud Scheduler configuration and inspected source | Independently support a scheduled deferred-creation mechanism. December 5 execution, active deployed code, and queue-specific creation provenance were not verified, so they do not establish the incident trigger. | ✓ |
+| Cloud Tasks inventory enumeration | No overdue records were observed among 1,110,000 examined records, but pagination remained incomplete. This later, non-snapshot scan cannot establish queue-wide or alert-time overdue inventory. | ✗ |
+| Kubernetes and Slack deployment evidence | Corroborate the December 4 rollout of the similarly named producer. Zero replicas in the retained cluster do not demonstrate consumer failure, especially given reported private-cluster migration. | ✗ |
+| Grafana, application logs, and Slack alert context | Slack confirms the reported threshold breach but contains no human diagnosis. Grafana was inaccessible, and log queries used the queue name as an unverified container identity; no consumer-health or causal correlation was established. | ✗ |
 
 ### Discrepancies
-- Alert depth 442,409 differs from the previously measured 432,263 by 10,146; evaluation timing and deployed configuration are unresolved.
-- Triage's unavailable baseline was superseded by Monitoring evidence of persistently elevated depth; baseline sample completeness remains unverified.
-- Empty log histograms and false detection flags do not establish healthy processing, particularly with an unverified container filter.
-- Successful attempts falsify sustained total dispatch stoppage, but do not exclude partial failures, overdue tasks, retries or downstream delivery failures.
-- Scheduled-inventory accumulation lacks independent corroboration from task schedules and producer lifecycle records; no proposed root cause meets the two-source causal-validation requirement.
+- The deep dive's medium confidence applies to the deferred-creation mechanism, not to an established root cause.
+- December 5 metric discontinuities, the December 7 alert posting, and the later inventory scan are different windows; their causal relationship is unverified.
+- Above-cap metric readings and enumeration exceeding the estimated queue count prevent treating reported depth as an exact inventory.
+- Absent DeleteTask/PurgeQueue metric series do not exclude removals; audit verification timed out.
+- Falsification remains incomplete: verify queue-specific due times, active producer revisions, creation provenance, and conversations-api dispatch outcomes. Predominantly future-scheduled inventory would undermine a consumer-backlog explanation.
 
 ## Deep Dive Findings
 
 {
   "status": "partial",
-  "root_cause": null,
-  "causal_confidence": "low",
-  "summary": "New Monitoring evidence argues against a sustained queue-wide dispatch outage. Depth exceeded 400,000 throughout the returned seven-day baseline; scheduled-inventory accumulation remains plausible but unproven.",
-  "new_findings": {
-    "dispatch_health": {
-      "source": "Cloud Monitoring API using local gcloud authentication",
-      "window_ist": "2026-12-05 01:49–03:19",
-      "returned_minute_intervals": 90,
-      "successful_attempts": 18958,
-      "successful_attempts_per_minute": {
-        "minimum": 143,
-        "maximum": 840
+  "confidence": "medium",
+  "summary": "Scheduled deferred creation is supported by live scheduler configuration and source code. Queue-depth reporting has a documented limitation; the 6.89-million drop is not evidence of successful draining. Exact overdue inventory and deletion/backfill attribution remain unresolved.",
+  "depth_discontinuity": {
+    "verified_window_ist": "2026-12-05T09:38:00+05:30/2026-12-05T09:39:00+05:30",
+    "depth_before": 7949180,
+    "depth_after": 1057043,
+    "successful_creations_during_minute": 182244,
+    "successful_dispatch_attempts_during_minute": 180,
+    "additional_discontinuities": [
+      {
+        "time_ist": "2026-12-05T09:17:00+05:30",
+        "depth_before": 4291743,
+        "depth_after": 1121198
       },
-      "unavailable_attempts": 0,
-      "other_response_code_series_returned": false,
-      "interpretation": "Successful dispatches continued in every returned minute. This contradicts a sustained queue-wide dispatch stoppage, but does not establish unique-task retry counts or final message delivery."
-    },
-    "seven_day_baseline": {
-      "window_ist": "2026-11-28 02:49:10 through 2026-12-05 02:49:10",
-      "aggregation": "Seven 24-hour buckets, queried separately with ALIGN_MIN and ALIGN_MAX",
-      "minimum_depth": 407298,
-      "maximum_depth": 506094,
-      "latest_bucket_range": [417935, 444439],
-      "interpretation": "All returned daily minima exceeded 400,000. The reported 442,409 is within the preceding week's observed range; a new inventory surge at firing time is not established.",
-      "limitation": "Aggregates do not independently establish completeness of underlying minute samples."
-    },
-    "alert_rule": {
-      "source": "Local platform-backend/terraform/grafana/production/platform/alerts.tf:4744 and alerts.tfvars:7990",
-      "datasource": "Cloud Monitoring / stackdriver; model UID LI7N5rfVz",
-      "query": "One-minute mean depth, grouped by queue_id",
-      "lookback": "10 minutes",
-      "reducer": "last",
-      "condition": "B > 400000 for 5 minutes",
-      "error_and_no_data_behavior": "OK",
-      "payload_corroboration": "Saved alert payload contains B=442409 and metric.name=value_depth_mean_mean, consistent with the local rule.",
-      "interpretation": "The local rule does not use a ten-minute average. The 10,146-task discrepancy with the previously measured 432,263 remains unresolved.",
-      "limitation": "Incident-time deployed rule and evaluation history are unverified; the Grafana host connection timed out again."
+      {
+        "time_ist": "2026-12-05T10:05:00+05:30",
+        "depth_before": 3872727,
+        "depth_after": 1000496
+      }
+    ],
+    "documented_limitation": "Google documents a 1,000,000-task cap on reported queue depth. QueueStats.tasksCount is also an estimate.",
+    "assessment": "Repeated returns toward one million support a reporting-limitation hypothesis. Documentation does not explain the exact above-cap readings or prove that removals did not occur.",
+    "removal_checks": "The queue-scoped API metrics returned only CreateTask series for 09:00–10:30 IST. No DeleteTask or PurgeQueue series appeared; audit verification timed out, so removal remains unexcluded.",
+    "sources": [
+      "[Cloud Tasks limitations](https://docs.cloud.google.com/tasks/docs/common-pitfalls#maximum_reported_queue_depth_metric)",
+      "[QueueStats reference](https://docs.cloud.google.com/tasks/docs/reference/rpc/google.cloud.tasks.v2beta3#queuestats)",
+      "https://console.cloud.google.com/cloudtasks/queue/us-central1/crm-conversations-storage-lifecycle/metrics?project=highlevel-backend"
+    ]
+  },
+  "outstanding_inventory": {
+    "complete": false,
+    "pages_read": 1110,
+    "task_records_examined": 1110000,
+    "scan_start_ist": "2026-12-07T04:10:15+05:30",
+    "last_completed_page_ist": "2026-12-07T04:18:52+05:30",
+    "observed_records_scheduled_before_scan_start": 0,
+    "queue_wide_overdue_count": null,
+    "queue_wide_oldest_overdue_age_seconds": null,
+    "limitation": "Stopped the live traversal after approximately 8.6 minutes with pagination still outstanding. This is an incomplete, non-snapshot enumeration; zero observed overdue records cannot establish zero queue-wide overdue tasks or reconstruct alert-time inventory.",
+    "queue_observation_before_scan": {
+      "state": "RUNNING",
+      "estimated_tasks_count": 799905,
+      "executed_last_minute_count": 23995,
+      "max_dispatches_per_second": 500
     }
   },
-  "unresolved": {
-    "incident_time_overdue_count": null,
-    "incident_time_retry_count": null,
-    "inventory_by_schedule_horizon": null,
-    "extension_task_count": null,
-    "year_9999_schedule_count": null,
-    "december_producer_attribution": null,
-    "deployed_routing": null,
-    "final_message_delivery": null
-  },
-  "access_limits": [
-    "No ClickStack connector is available in this executor; production-log guidance directs queries there after the GCP Logging cutover.",
-    "Grafana HTTPS connectivity timed out, blocking live rule and evaluation-history verification.",
-    "Delegation failed to load child-thread context; targeted checks continued directly."
-  ],
-  "queries_used": {
-    "monitoring_attempts": {
-      "filter": "metric.type=\"cloudtasks.googleapis.com/queue/task_attempt_count\" AND resource.labels.queue_id=\"conversations-messages-schedule-events\"",
-      "window_utc": "2026-12-04T20:19:10Z/2026-12-04T21:49:10Z",
-      "aggregation": "None"
+  "deferred_producer": {
+    "live_scheduler_verified": {
+      "jobs": [
+        "automation-workflows-cloud-task-worker",
+        "automation-workflows-cloud-task-worker-2"
+      ],
+      "schedule_ist": [
+        "09:00 daily",
+        "15:00 daily"
+      ],
+      "state": "ENABLED",
+      "topic": "automation-workflows-cloud-task-events",
+      "event_type": "start-cloud-task-worker",
+      "latest_morning_attempt_ist": "2026-12-06T09:00:22+05:30",
+      "limitation": "Current configuration and latest attempt verified; December 5 execution was not verified."
     },
-    "monitoring_baseline": {
-      "filter": "metric.type=\"cloudtasks.googleapis.com/queue/depth\" AND resource.labels.queue_id=\"conversations-messages-schedule-events\"",
-      "window_utc": "2026-11-27T21:19:10Z/2026-12-04T21:19:10Z",
-      "alignment_seconds": 86400,
-      "aligners": ["ALIGN_MIN", "ALIGN_MAX"]
-    },
-    "log_queries": [],
-    "log_explorer_urls": []
+    "source_verified": "The scheduler event initiates processing of overdue creation records and the entire current UTC day's eligible records. Deferred creation is scheduled six days before execution. Storage purge defaults to deletedAt plus 60 days.",
+    "inference": "Under this deployed behavior, December 5 creation eligibility could derive from deletion timestamps around October 12, rather than new December 5 deletions.",
+    "retained_deployments": [
+      {
+        "workload": "automation-workflows-cloud-task-create-worker",
+        "revision": 58,
+        "rollout_progressed_ist": "2026-12-04T14:35:07+05:30",
+        "replicas": 0
+      },
+      {
+        "workload": "automation-workflows-cloud-task-worker",
+        "revision": 69,
+        "rollout_progressed_ist": "2026-12-04T14:29:24+05:30",
+        "replicas": 0
+      }
+    ],
+    "deployment_limitation": "These are retained deployments in workers-us-central-production-cluster. Private-cluster queries timed out; active producer revisions and their correspondence to inspected source remain unverified."
   },
-  "next_evidence_needed": [
-    "Incident-time task inventory or lifecycle records containing scheduleTime, original extension schedule, attempts and completion.",
-    "ClickStack creation records grouped by producer and schedule horizon, joined to downstream delivery outcomes.",
-    "Deployed alert definition and evaluation history for alert group IQ2U4URZ7XZ1P."
+  "attribution_gap": {
+    "pending_records": "No production MongoDB connector or mongosh executable was available. Queue-scoped pending-record counts were not obtained.",
+    "required_collection": "workflows-pending-tasks",
+    "required_filter": {
+      "createParams.queueName": "crm-conversations-storage-lifecycle"
+    },
+    "required_fields": [
+      "createdAt and createParams.body.deletedAt",
+      "executeTaskCreationAt and taskStartTime",
+      "isTaskCreated and taskCreatedAt",
+      "taskName and gcpTaskName"
+    ],
+    "producer_logs": "ClickStack connector unavailable. Needed: December 5, 09:00–10:30 IST creation logs joined to pending records by task identifier, plus original storage-purge scheduling logs."
+  },
+  "log_queries_used": [
+    {
+      "query": "resource.type=\"cloud_tasks_queue\" AND resource.labels.queue_id=\"crm-conversations-storage-lifecycle\" AND protoPayload.serviceName=\"cloudtasks.googleapis.com\" AND timestamp>=\"2026-12-05T03:30:00Z\" AND timestamp<=\"2026-12-05T05:00:00Z\"",
+      "limit": 5,
+      "result": "Timed out after 40 seconds; no audit evidence obtained.",
+      "log_explorer_url": "https://console.cloud.google.com/logs/query;query=resource.type%3D%22cloud_tasks_queue%22%20AND%20resource.labels.queue_id%3D%22crm-conversations-storage-lifecycle%22%20AND%20protoPayload.serviceName%3D%22cloudtasks.googleapis.com%22;timeRange=2026-12-05T03%3A30%3A00Z%2F2026-12-05T05%3A00%3A00Z?project=highlevel-backend",
+      "url_results_verified": false
+    }
   ],
-  "source_urls": {
-    "queue_metrics": "https://console.cloud.google.com/cloudtasks/queue/us-central1/conversations-messages-schedule-events/metrics?project=highlevel-backend",
-    "alert_group": "https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IQ2U4URZ7XZ1P",
-    "production_logs": "https://hyperdx.clickhouse.cloud"
-  }
+  "next_action": "Obtain queue-filtered pending records and ClickStack producer logs to establish provenance, and finish inventory enumeration with explicit scan-time limitations. Do not infer recovery or change consumer capacity from depth alone.",
+  "access_path": "Existing gcloud credentials, read-only Kubernetes access, Cloud Tasks and Monitoring APIs, local source, SQLite, and official Google documentation.",
+  "production_changes": false,
+  "messages_posted": false
 }
 
 ## Evidence
 
-### Logs
-- [Log Explorer query](https://console.cloud.google.com/logs/query;query=resource.type%3D%22k8s_container%22%0Aresource.labels.container_name%3D%22conversations-messages-schedule-events%22%0Aseverity%3E%3DERROR;timeRange=2026-12-04T21%3A14%3A10Z%2F2026-12-04T21%3A24%3A10Z?project=highlevel-backend)
-
 ### Related incidents
-- [Mailgun rotation: Conversations redeployments reported complete — 4 Dec](https://gohighlevel.slack.com/archives/C03FV5D6PAQ/p1796347594018519)
-- [Database rotation and additional Conversations restart request — 4–5 Dec](https://gohighlevel.slack.com/archives/CMNNHMQUU/p1796328011243679)
-- [Nearby throttled indexing backlog; replica cap intentionally retained — 4–5 Dec](https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796405182229009)
-- [Private-cluster migration deployments and production sanity reported complete — 5 Dec](https://gohighlevel.slack.com/archives/CMNNHMQUU/p1796449956185259)
+- [Same queue alert acknowledged by Valluru Reddy — 7 Dec](https://gohighlevel.slack.com/archives/C037P99NQGP/p1796592100000569)
+- [Scheduled-messages queue alert replayed after authentication repair — 7 Dec](https://gohighlevel.slack.com/archives/C097UPY34QJ/p1796592112199089)
+- [Workers build 1608 succeeded, including storage lifecycle — 4 Dec](https://gohighlevel.slack.com/archives/G01FL9T6UGL/p1796400046719379)
+- [Workers build 1612 failed; affected stage unspecified — 5 Dec](https://gohighlevel.slack.com/archives/G01FL9T6UGL/p1796447405549829)
+- [Conversations private-cluster migration reported complete — 5 Dec](https://gohighlevel.slack.com/archives/CMNNHMQUU/p1796449956185259)
+- [Conversations builds started after Mailgun rotation — 6 Dec](https://gohighlevel.slack.com/archives/CMNNHMQUU/p1796581432542279)
 
 ## Investigation Timeline
 
 **Deep dive passes**: 3
 **Worker calls**: 13
 
-**Total worker time**: 1113.9s
+**Total worker time**: 1934.4s
 
 | Step | Type | Duration | Status |
 |------|------|----------|--------|
-| session_validation | decision | 37.1s | ✗ grafana: unknown |
-| grafana-worker | worker | 110.3s | ✓ |
-| kubectl-worker | worker | 79.0s | ✓ |
-| log-explorer-worker | worker | 181.2s | ✓ |
-| slack-worker | worker | 99.5s | ✓ |
-| triage | worker | 14.4s | ✓ |
-| triage_llm_ranking | decision | 11.9s | ✓ |
-| deep_dive_pass_1 | worker | 227.7s | ✓ |
+| session_validation | decision | 36.8s | ✗ grafana: unknown |
+| grafana-worker | worker | 122.2s | ✓ |
+| kubectl-worker | worker | 144.3s | ✓ |
+| log-explorer-worker | worker | 136.9s | ✓ |
+| slack-worker | worker | 88.8s | ✓ |
+| triage | worker | 17.0s | ✓ |
+| triage_llm_ranking | decision | 12.8s | ✓ |
+| deep_dive_pass_1 | worker | 286.1s | ✓ |
+| follow_up_check | decision | 14.3s | ✓ |
+| deep_dive_pass_2 | worker | 216.3s | ✓ |
 | follow_up_check | decision | 11.9s | ✓ |
-| deep_dive_pass_2 | worker | 178.0s | ✓ |
-| follow_up_check | decision | 11.9s | ✓ |
-| deep_dive_pass_3 | worker | 130.6s | ✓ |
-| cross_validation | worker | 20.4s | ✓ |
+| deep_dive_pass_3 | worker | 822.9s | ✓ |
+| cross_validation | worker | 24.2s | ✓ |
 
 ## Alert Context
 
 ```
-||*<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IQ2U4URZ7XZ1P|#142262 CloudTasks Queue Depth > 400000&gt;* via CRM-conversations __orgId__: 1 __values__: {"B":442409,"C":1} AlertValues: Hey, looks like the tasks in the below queue have gone above Cloudtask Queue: conversations-messages-schedule-events Tasks in the Queue: 442409 :warning: GCP Link to the queue: <https://console.cloud.google.com/cloudtasks/queue/us-central1/conversations-messages-schedule-events/metrics?project=highlevel-backend> If you want to update the threshold of this queue, please inform infra team. __panelId__: 37 __dashboardUid__: ljk42gnVk __value_string__: [ var='B' labels={metric.name=value_depth_mean_mean, resource=conversations-messages-schedule-events} value=442409 ], [ var='C' labels={metric.name=value_depth_mean_mean, resource=conversations-messages-schedule-events} value=1 ] delivery_recovery: Replayed after correcting the Grafana authentication credential original_starts_at: 2026-12-04T21:19:10.000Z *<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IQ2U4URZ7XZ1P|#142262 CloudTasks Queue Depth > 400000&gt;* via CRM-conversations __orgId__: 1 __values__: {"B":442409,"C":1} AlertValues: Hey, looks like the tasks in the below queue have gone above Cloudtask Queue: conversations-messages-schedule-events Tasks in the Queue: 442409 :warning: GCP Link to the queue: <https://console.cloud.google.com/cloudtasks/queue/us-central1/conversations-messages-schedule-events/metrics?project=highlevel-backend> If you want to update the threshold of this queue, please inform infra team. __panelId__: 37 __dashboardUid__: ljk42gnVk __value_string__: [ var='B' labels={metric.name=value_depth_mean_mean, resource=conversations-messages-schedule-events} value=442409 ], [ var='C' labels={metric.name=value_depth_mean_mean, resource=conversations-messages-schedule-events} value=1 ] delivery_recovery: Replayed after correcting the Grafana authentication credential original_starts_at: 2026-12-04T21:19:10.000Z
+||*<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/ITQ23G255AE2R|#142275 CloudTasks Queue Depth(Fallback Alert) > 100000&gt;* via CRM-conversations AlertValues: Hey, looks like the tasks in the below queue have gone above Cloudtask Queue: crm-conversations-storage-lifecycle Tasks in the Queue: 911304 :warning: GCP Link to the queue: <https://console.cloud.google.com/cloudtasks/queue/us-central1/crm-conversations-storage-lifecycle/metrics?project=highlevel-backend> If you want to update the threshold of this queue, please inform infra team. *<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/ITQ23G255AE2R|#142275 CloudTasks Queue Depth(Fallback Alert) > 100000&gt;* via CRM-conversations AlertValues: Hey, looks like the tasks in the below queue have gone above Cloudtask Queue: crm-conversations-storage-lifecycle Tasks in the Queue: 911304 :warning: GCP Link to the queue: <https://console.cloud.google.com/cloudtasks/queue/us-central1/crm-conversations-storage-lifecycle/metrics?project=highlevel-backend> If you want to update the threshold of this queue, please inform infra team.
 ```
 
 ---
-*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-06T21:40:47.698Z*
+*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-06T22:49:56.201Z*
