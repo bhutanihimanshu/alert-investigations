@@ -1,27 +1,27 @@
-# Alert Investigation: PubSubOldestUnackedAge
+# Alert Investigation: PubSubUnackedMessages
 
-**Investigation ID**: inv-2026-12-09-4ca9d0d3
+**Investigation ID**: inv-2026-12-09-527f6d85
 **Workload**: crm-conversations-sla-reporting-events-sub
 **Container**: crm-conversations-sla-reporting-events-sub
 **Cluster**: N/A
 **Channel**: slack
-**Detected**: 2026-12-09T15:22:38.627Z
+**Detected**: 2026-12-09T15:54:26.867Z
 **Status**: delivering
 
 ## Root Cause
 
-**Summary**: Queue lag is confirmed, but its trigger remains undetermined. Continued acknowledgements rule out a complete processing halt at the measured time; dead-lettering establishes exhausted deliveries for some messages but does not explain the broader backlog. Corrected-worker logs and incident-versus-baseline processing latency are required to distinguish retries, dependency delays and insufficient throughput.
+**Summary**: The backlog alert is validated. A brief publishing increase coincided with reduced acknowledgement throughput, followed by continued accumulation during active processing. Why throughput declined remains unresolved; ClickHouse saturation is not established.
 **Confidence**: low
 **Category**: undetermined
 
 ## Triage
 
 **Primary Anomaly**: none
-**Details**: Confirmed queue lag: oldest age reached 2197s versus the 1800s threshold at 20:52 IST. Backlog grew from 483 to 41825 between 20:01 and 20:58 IST despite continued acknowledgements; 29 messages were dead-lettered. CPU, memory, traffic and error spikes remain unverified. Historical candidate inv-2026-07-06-fe4646b2 matches the subscription and accumulating-backlog pattern, but its ClickHouse throughput bottleneck is not established here; observed acknowledgements of 4426/min exceed that incident's approximately 2400/min ceiling.
+**Details**: Confirmed backlog growth during active processing: 40,209→60,096 messages from 20:55–21:26 IST on December 9; the reported 56,705 matches subscription metrics at 21:22 IST and exceeds the 50,000 threshold. Acknowledgements remained 3,988–4,793/min. Queue accumulation is anomalous, but no CPU, memory, traffic or error spike is established. Pod health and logs are unavailable.
 **Anomalous**: Yes
-**Deep Dive Direction**: YES — Triage direction remains correct: prioritize consumer processing/acknowledgement delay. CPU saturation, crash loops and an onset rollout are unsupported; ClickHouse remains unproven.
+**Deep Dive Direction**: YES — the triage direction remains correct: investigate consumer blocking and shared dependency latency. ClickHouse saturation is unproven; event mix and batch occupancy remain alternatives.
 
-Need corrected-worker logs and delivery-attempt patterns, ClickHouse insert latency/errors versus baseline around 20:04–20:10 IST, deployed-image verification, live HPA conditions and memory telemetry to establish root cause.
+Need production insert/async-flush latency versus baseline around 20:04 IST, worker retry logs, batch sizes/durations, event mix, and verified deployed source/library versions plus runtime flow-control and acknowledgement settings.
 
 ## Cross-Validation
 
@@ -29,105 +29,138 @@ Need corrected-worker logs and delivery-attempt patterns, ClickHouse insert late
 
 | Source | Finding | Agrees |
 |--------|---------|--------|
-| Cloud Monitoring Pub/Sub metrics | Confirmed lag: oldest age reached 2197s against an 1800s threshold at 20:52 IST. Backlog increased from 483 to 41825 while acknowledgements continued; 29 messages were dead-lettered. These establish delayed processing, not its cause. | ✓ |
-| Cloud Monitoring memory telemetry | Maximum reported usage was 171.4 MiB against an observed 282 MiB limit (60.8%). Minute-resolution telemetry does not support sustained memory saturation. | ✓ |
-| Application logs, Grafana and Kubernetes | Access failures prevented independent confirmation of the causal mechanism, delivery attempts, ClickHouse latency, deployed image and HPA conditions. | ✗ |
+| Cloud Monitoring subscription metrics | Confirmed 56,705 undelivered messages at 21:22 IST, exceeding 50,000. Backlog continued growing despite active acknowledgements. | ✓ |
+| Cloud Monitoring onset analysis | Publishing rose 41.2% briefly while acknowledgement throughput fell 33.5%. This supports accumulation from insufficient processing throughput, but is the same underlying source as the subscription findings. | ✓ |
+| Local source inspection | Insert timeouts and retries could block processing, but deployed versions and actual production latency are unverified. This does not independently confirm the cause. | ✗ |
+| Production logs and Kubernetes | Access failures prevented verification of retries, dependency latency, pod health and deployment changes. | ✗ |
 
 ### Discrepancies
-- No root-cause hypothesis has support from two independent sources; repeated summaries of Cloud Monitoring data are not independent corroboration.
-- Initial log queries used incorrect container identities. The corrected worker query failed; empty results and false flags cannot establish absence of errors, retries or infrastructure impact.
-- Local configuration specifies a 512 MiB memory limit; live telemetry reports 282 MiB. Deployed configuration remains unverified.
-- Low CPU, zero restarts and acknowledgement latency are referenced as prior findings without supporting measurements in the supplied evidence.
-- Falsification checks weaken historical ClickHouse-throughput and memory-saturation hypotheses: acknowledgements reached 4426/min versus the historical approximately 2400/min ceiling, and observed memory stayed below the limit. Neither check excludes other processing bottlenecks.
+- No root-cause hypothesis has support from two independent sources.
+- Triage labels the primary anomaly as none, although backlog growth and reduced acknowledgement throughput are established.
+- Declared base-worker version 2.29.0 differs from locally installed 2.28.1; deployed behavior is unknown.
+- Missing expiry metrics and unavailable logs do not establish zero expirations, healthy consumers or absence of retries.
+- Falsification remains incomplete: normal production insert latency would weaken the ClickHouse-blocking hypothesis; reduced pod capacity or changed event mix could explain the throughput drop.
+- The legacy Log Explorer URL is unverified and cannot serve as evidence.
 
 ## Deep Dive Findings
 
 {
   "status": "partial",
   "workload": "crm-conversations-sla-reporting-events-sub",
-  "rootCause": null,
-  "conclusion": "New telemetry does not support container memory saturation. Consumer processing or acknowledgement delay remains the leading direction; ClickHouse causation and poison-message retries remain unverified.",
-  "newFindings": {
-    "memory": {
-      "source": "Cloud Monitoring REST using existing gcloud authentication",
-      "container": "crm-conversations-sla-reporting-worker",
-      "date": "2026-12-09",
-      "timezone": "Asia/Kolkata",
-      "window": "19:55–21:05",
-      "observedContainers": 40,
-      "maximumCombinedUsedMiB": 171.4,
-      "liveLimitMiB": 282,
-      "limitVerificationWindow": "20:00–20:10",
-      "maximumUsagePercentOfObservedLimit": 60.8,
-      "interpretation": "Memory saturation is unsupported by minute-resolution telemetry. Brief unsampled spikes remain possible.",
-      "configurationDiscrepancy": "Local production values specify memory limit 512; live telemetry reports 282 MiB. Repository configuration cannot substitute for deployed configuration."
-    },
-    "logs": {
-      "status": "blocked",
-      "correctedWorkerFilterUsed": true,
-      "result": "Grafana ClickHouse histogram request failed during login refresh with ECONNRESET.",
-      "deliveryAttempts": "Unassessed; no entries retrieved.",
-      "clickhouseInsertLatencyAndErrors": "Unassessed; incident-versus-baseline comparison unavailable."
-    },
-    "deploymentAndHpa": {
-      "status": "blocked",
-      "result": "The gke-workers-usc1-prd Kubernetes API reset connections.",
-      "deployedImage": null,
-      "liveHpaConditions": null
-    }
+  "summary": "A brief publishing increase coincided with a 33.5% acknowledgement-throughput drop. Publishing subsequently approached baseline while processing remained lower, sustaining backlog growth. ClickHouse saturation remains unproven.",
+  "rootCause": {
+    "confirmed": false,
+    "confidence": "low",
+    "hypotheses": [
+      "Consumer blocking on inserts, async flush or application retries.",
+      "Changed event mix or batch occupancy increasing processing time.",
+      "Reduced consumer capacity; pod health remains unavailable."
+    ]
   },
-  "evidenceBoundaries": [
-    "Backlog, acknowledgement latency, low CPU and zero restarts are supplied prior-pass findings, not remeasured here.",
-    "No new evidence establishes ClickHouse failures, retry identities, an onset rollout or CPU saturation.",
-    "Both required parallel-agent launches failed with a thread-store error.",
-    "Outside-sandbox Grafana and Kubernetes retries were rejected with 'approval request failed'."
-  ],
-  "logQueriesUsed": [
+  "verifiedMetrics": {
+    "date": "2026-12-09",
+    "timezone": "Asia/Kolkata",
+    "accessPath": "Existing gcloud authentication to Cloud Monitoring REST",
+    "publishing": {
+      "baselineMessagesPerMinute": 4887.25,
+      "baselineWindow": "19:55–20:03",
+      "burstMessages": 6901,
+      "burstWindow": "20:03–20:04",
+      "increasePercent": 41.2,
+      "laterObservedMeanMessagesPerMinute": 4982.3,
+      "limitation": "Topic query returned 17 of 20 expected minute samples; later mean includes observed samples only."
+    },
+    "acknowledgements": {
+      "baselineMessagesPerMinute": 4929.5,
+      "baselineWindow": "19:50–20:03",
+      "onsetMessagesPerMinute": 3277.5,
+      "onsetWindow": "20:04–20:08",
+      "decreasePercent": 33.5,
+      "subsequentApproximateMessagesPerMinute": 4400
+    },
+    "backlog": [
+      {"time": "20:04", "messages": 589},
+      {"time": "20:05", "messages": 2731},
+      {"time": "20:30", "messages": 21686},
+      {"time": "21:36", "messages": 66125}
+    ],
+    "latestOldestUnackedAgeSeconds": 3171,
+    "retryEvidence": "nack_requests is a GAUGE, not a per-minute rate; samples showed no onset jump. Dead-letter messages occurred before and after onset. Expired-ack-deadline metrics returned no series, which does not prove zero expirations."
+  },
+  "newSourceFindings": [
     {
-      "backend": "Grafana ClickHouse",
-      "status": "failed_before_results",
-      "sql": "SELECT toStartOfMinute(timestamp) AS minute, log_level, count() AS events FROM prod_logs.fluentLogsAllClusters WHERE timestamp >= '2026-12-09 14:30:00' AND timestamp < '2026-12-09 14:40:00' AND deployment_name = 'crm-conversations-sla-reporting-worker' GROUP BY minute, log_level ORDER BY minute"
+      "finding": "package.json and yarn.lock specify base-worker 2.29.0, but installed node_modules contains 2.28.1.",
+      "implication": "Previous installed-library findings cannot establish deployed batch concurrency, timers or acknowledgement behavior.",
+      "sources": ["package.json:107", "yarn.lock:3852", "node_modules/@platform-core/base-worker/package.json"]
+    },
+    {
+      "finding": "Insert retry messages are logged at INFO; missing-field batch failures can be WARNING.",
+      "implication": "An ERROR-only query would miss successful application retries and some message failures.",
+      "sources": [
+        "apps/conversations/src/sla-reporting/sla-reporting.clickhouse.ts:350",
+        "apps/conversations/workers/crm-conversations-sla-reporting-worker.ts:478"
+      ]
+    },
+    {
+      "finding": "The 1.5-second retry comment describes backoff only. Each insert attempt has a configured 30-second timeout, with up to three attempts.",
+      "implication": "Timeout-driven processing could approach 91.5 seconds plus overhead; this is a source-derived possibility, not observed production latency."
     }
+  ],
+  "logQueries": [
+    {
+      "purpose": "Onset severity histogram",
+      "sql": "SELECT toStartOfMinute(timestamp) AS minute, log_level, count() AS n FROM prod_logs.fluentLogsAllClusters WHERE timestamp >= '2026-12-09 14:29:00' AND timestamp < '2026-12-09 14:39:00' AND deployment_name IN ('crm-conversations-sla-reporting','crm-conversations-sla-reporting-worker') GROUP BY minute, log_level ORDER BY minute, log_level",
+      "status": "failed",
+      "error": "Grafana CLI login refresh failed with ECONNRESET. Automatic approval review rejected the read-only retry outside the sandbox with 'approval request failed'."
+    }
+  ],
+  "remainingEvidence": [
+    "Actual SLA ClickHouse insert and async-flush latency versus baseline.",
+    "Worker retry logs, event mix and batch-size/duration distributions.",
+    "Pod health, deployed image/library version and rendered runtime settings."
+  ],
+  "limitations": [
+    "Kubernetes API connections reset and timed out; pod health and deployment changes remain unverified.",
+    "No production logs were retrieved; errors, retries and identity skew cannot be excluded.",
+    "Local source findings are not verified production behavior."
   ],
   "evidenceLogs": [],
   "logExplorerUrls": [],
-  "nextCheck": "Restore Grafana connectivity to compare corrected-worker ERROR logs, delivery attempts and ClickHouse insert latency at 20:04–20:10 IST against baseline. Verify deployed image and HPA conditions when Kubernetes access returns.",
-  "productionChangesMade": false,
-  "messagesPosted": false
+  "changesMade": []
 }
 
 ## Evidence
 
 ### Logs
-- [Log Explorer query](https://console.cloud.google.com/logs/query;query=resource.labels.container_name%3D%22crm-conversations-sla-reporting%22%0Aseverity%3E%3DERROR%0AjsonPayload.message%3D~%22SLA%20Reporting%7CDEADLINE_EXCEEDED%7CECONNREFUSED%7Ctimeout%22;timeRange=2026-12-09T14%3A30%3A00Z%2F2026-12-09T15%3A30%3A00Z?project=highlevel-backend)
+- [Log Explorer query](https://console.cloud.google.com/logs/query;query=resource.labels.container_name%3D%22crm-conversations-sla-reporting%22%0Aseverity%3E%3DERROR%0AjsonPayload.message%3D~%22SLA%20Reporting%7CECONNREFUSED%7CDEADLINE_EXCEEDED%7Ctimeout%22;timeRange=2026-12-09T15%3A24%3A00Z%2F2026-12-09T16%3A00%3A00Z?project=highlevel-backend)
 
 ## Investigation Timeline
 
 **Deep dive passes**: 3
 **Worker calls**: 12
 
-**Total worker time**: 846.3s
+**Total worker time**: 975.5s
 
 | Step | Type | Duration | Status |
 |------|------|----------|--------|
 | session_validation | decision | 9.4s | ✗ grafana: unknown |
-| grafana-worker | worker | 41.8s | ✓ |
-| kubectl-worker | worker | 96.9s | ✓ |
-| log-explorer-worker | worker | 107.2s | ✓ |
-| triage | worker | 19.5s | ✓ |
-| triage_llm_ranking | decision | 35.5s | ✓ |
-| deep_dive_pass_1 | worker | 189.5s | ✓ |
-| follow_up_check | decision | 14.8s | ✓ |
-| deep_dive_pass_2 | worker | 164.0s | ✓ |
-| follow_up_check | decision | 15.0s | ✓ |
-| deep_dive_pass_3 | worker | 126.5s | ✓ |
-| cross_validation | worker | 26.1s | ✓ |
+| grafana-worker | worker | 39.3s | ✓ |
+| kubectl-worker | worker | 102.0s | ✓ |
+| log-explorer-worker | worker | 154.6s | ✓ |
+| triage | worker | 20.2s | ✓ |
+| triage_llm_ranking | decision | 42.1s | ✓ |
+| deep_dive_pass_1 | worker | 266.9s | ✓ |
+| follow_up_check | decision | 13.4s | ✓ |
+| deep_dive_pass_2 | worker | 107.2s | ✓ |
+| follow_up_check | decision | 14.7s | ✓ |
+| deep_dive_pass_3 | worker | 178.3s | ✓ |
+| cross_validation | worker | 27.5s | ✓ |
 
 ## Alert Context
 
 ```
-||*<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IINPQGLV2EV6C|#142754 Pubsub Oldest Unacked Messages age above 30mins>* via CRM-conversations (*<https://grafana.platform.prd.msgsndr.net/alerting/grafana/demqv0uteacjkf/view?orgId=1|source>*) AlertValues: Doc for this alert: <http://platform.docs/alerts/pubsub-unacked-age/> Hey, looks like the age of the Oldest Unacked message in the below subscription has gone above the configured threshold. :chart_with_upwards_trend: Subscription: crm-conversations-sla-reporting-events-sub Age of the Oldest Unacked Messages(seconds): 2077 GCP Link: <https://console.cloud.google.com/cloudpubsub/subscription/detail/crm-conversations-sla-reporting-events-sub?project=highlevel-backend> *<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IINPQGLV2EV6C|#142754 Pubsub Oldest Unacked Messages age above 30mins>* via CRM-conversations (*<https://grafana.platform.prd.msgsndr.net/alerting/grafana/demqv0uteacjkf/view?orgId=1|source>*) AlertValues: Doc for this alert: <http://platform.docs/alerts/pubsub-unacked-age/> Hey, looks like the age of the Oldest Unacked message in the below subscription has gone above the configured threshold. :chart_with_upwards_trend: Subscription: crm-conversations-sla-reporting-events-sub Age of the Oldest Unacked Messages(seconds): 2077 GCP Link: <https://console.cloud.google.com/cloudpubsub/subscription/detail/crm-conversations-sla-reporting-events-sub?project=highlevel-backend>
+||*<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IFA5WSKHJ9UFF|#142762 Pubsub Unacked Messages above 50k >* via CRM-conversations (*<https://grafana.platform.prd.msgsndr.net/alerting/grafana/a6cdb79b-c9b7-4122-8f0e-09c7e58ebcd1/view?orgId=1|source>*) AlertValues: Doc for this alert: http://platform.docs/alerts/pubsub-unacked-messages/ Hey, looks like the Unacked messages in the below subscription has gone above the configured threshold. :chart_with_upwards_trend: Subscription: crm-conversations-sla-reporting-events-sub Unacked Messages: 56705 GCP Link: https://console.cloud.google.com/cloudpubsub/subscription/detail/crm-conversations-sla-reporting-events-sub?project=highlevel-backend *<https://grafana.platform.prd.msgsndr.net/a/grafana-oncall-app/alert-groups/IFA5WSKHJ9UFF|#142762 Pubsub Unacked Messages above 50k >* via CRM-conversations (*<https://grafana.platform.prd.msgsndr.net/alerting/grafana/a6cdb79b-c9b7-4122-8f0e-09c7e58ebcd1/view?orgId=1|source>*) AlertValues: Doc for this alert: <http://platform.docs/alerts/pubsub-unacked-messages/> Hey, looks like the Unacked messages in the below subscription has gone above the configured threshold. :chart_with_upwards_trend: Subscription: crm-conversations-sla-reporting-events-sub Unacked Messages: 56705 GCP Link: <https://console.cloud.google.com/cloudpubsub/subscription/detail/crm-conversations-sla-reporting-events-sub?project=highlevel-backend>
 ```
 
 ---
-*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-09T15:39:45.943Z*
+*Generated by Alert Investigation Orchestrator [Codex] at 2026-12-09T16:09:43.289Z*
